@@ -416,7 +416,7 @@
 </div>
 
 <script>
-  const scriptURL = "https://script.google.com/macros/s/AKfycbw5RZrzW90BHrLlTKQvG29KQfnh0QemIHPEP1ogu2D6JqQFispwmzld9Vtmt_EQKVXs/exec"; 
+  const scriptURL = "https://script.google.com/macros/s/AKfycbyRRr04HQceIVGf92Re1SmERio9XVNErA8awg1CwLoD4TGx_83YvMAELAhvs9hG0WaP/exec"; 
  
   const form = document.getElementById("new-deviceForm");
   let isEditMode = false;
@@ -453,6 +453,8 @@
     }
   });
 
+ let currentRowIndex = null; // متغير لحفظ رقم الصف الفعلي في الشيت
+
   form.addEventListener("submit", function (e) {
     e.preventDefault();
 
@@ -469,13 +471,20 @@
     formData.append("رقم التسلسل لوحة المفاتيح", form.elements["serialKeyboard"].value.trim());
     formData.append("سنة الإستلام", form.elements["receiveYear"].value.trim());
     formData.append("ملاحظات", form.elements["notes"].value.trim());
+    
     formData.append("action", isEditMode ? "edit" : "add");
 
     if (isEditMode) {
-      formData.append("الرقم الوظيفي", originalKeys.jobNumber);
-      formData.append("رقم التسلسل للجهاز", originalKeys.serialDevice);
-      formData.append("اسم الجهاز", originalKeys.deviceName);
+      // إرسال رقم الصف بدقة (إندكس المصفوفة + 2 لأن الصف الأول عناوين والترقيم يبدأ من 1)
+      formData.append("rowIndex", currentRowIndex);
+      formData.append("orig_jobNumber", originalKeys.jobNumber);
+      formData.append("orig_serialDevice", originalKeys.serialDevice);
+      formData.append("orig_deviceName", originalKeys.deviceName);
     }
+
+    const statusEl = document.getElementById("status");
+    statusEl.textContent = "جاري الحفظ...";
+    statusEl.style.color = "#333";
 
     fetch(scriptURL, {
       method: "POST",
@@ -483,18 +492,74 @@
     })
     .then(response => response.text())
     .then(result => {
-      document.getElementById("status").textContent = result;
-      document.getElementById("status").style.color = "green";
-      form.reset();
-      loadData();
-      isEditMode = false;
+      statusEl.textContent = result;
+      statusEl.style.color = result.includes("❌") ? "red" : "green";
+      
+      if (!result.includes("❌")) {
+        form.reset();
+        isEditMode = false;
+        currentRowIndex = null;
+        loadData();
+      }
     })
     .catch(error => {
-      document.getElementById("status").textContent = "❌ حدث خطأ أثناء الإرسال";
-      document.getElementById("status").style.color = "red";
+      statusEl.textContent = "❌ حدث خطأ أثناء الإرسال";
+      statusEl.style.color = "red";
       console.error(error);
     });
   });
+
+  function editRow(index) {
+    const item = dataList[index];
+    if (!item) return;
+
+    // حفظ رقم الصف الفعلي داخل جدول بيانات جوجل
+    currentRowIndex = index + 2;
+
+    form.elements["jobNumber"].value = item["الرقم الوظيفي"] || "";
+    form.elements["owner"].value = item["اسم صاحب العهدة"] || "";
+    form.elements["deviceType"].value = item["نوع الجهاز"] || "";
+    form.elements["serialDevice"].value = item["رقم التسلسل للجهاز"] || "";
+    form.elements["cpuCode"].value = item["رمز المعالج (CPU)"] || "";
+    form.elements["deviceName"].value = item["اسم الجهاز"] || "";
+    form.elements["serialMonitor"].value = item["رقم التسلسل للشاشة"] || "";
+    form.elements["monitorCode"].value = item["رمز الشاشة"] || "";
+    form.elements["serialMouse"].value = item["رقم التسلسل للفأرة"] || "";
+    form.elements["serialKeyboard"].value = item["رقم التسلسل لوحة المفاتيح"] || "";
+    form.elements["receiveYear"].value = item["سنة الإستلام"] || "";
+    form.elements["notes"].value = item["ملاحظات"] || "";
+
+    originalKeys.jobNumber = item["الرقم الوظيفي"] || "";
+    originalKeys.serialDevice = item["رقم التسلسل للجهاز"] || "";
+    originalKeys.deviceName = item["اسم الجهاز"] || "";
+
+    isEditMode = true;
+    editIndex = index;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function deleteRow(index) {
+    if (confirm("هل أنت متأكد أنك تريد حذف هذا الجهاز؟")) {
+      const item = dataList[index];
+      const formData = new FormData();
+      formData.append("action", "delete");
+      formData.append("rowIndex", index + 2);
+      formData.append("الرقم الوظيفي", item["الرقم الوظيفي"] || "");
+      formData.append("رقم التسلسل للجهاز", item["رقم التسلسل للجهاز"] || "");
+      formData.append("اسم الجهاز", item["اسم الجهاز"] || "");
+
+      fetch(scriptURL, { method: 'POST', body: formData })
+        .then(res => res.text())
+        .then(msg => {
+          alert(msg);
+          loadData();
+        })
+        .catch(err => {
+          console.error(err);
+          alert("❌ حدث خطأ أثناء الحذف");
+        });
+    }
+  }
 
   function loadData() {
     fetch(scriptURL)
@@ -534,63 +599,7 @@
       });
   }
 
-  function editRow(index) {
-    const item = dataList[index];
-    if (!item) return;
-
-    form.elements["jobNumber"].value = item["الرقم الوظيفي"] || "";
-    form.elements["owner"].value = item["اسم صاحب العهدة"] || "";
-    form.elements["deviceType"].value = item["نوع الجهاز"] || "";
-    form.elements["serialDevice"].value = item["رقم التسلسل للجهاز"] || "";
-    form.elements["cpuCode"].value = item["رمز المعالج (CPU)"] || "";
-    form.elements["deviceName"].value = item["اسم الجهاز"] || "";
-    form.elements["serialMonitor"].value = item["رقم التسلسل للشاشة"] || "";
-    form.elements["monitorCode"].value = item["رمز الشاشة"] || "";
-    form.elements["serialMouse"].value = item["رقم التسلسل للفأرة"] || "";
-    form.elements["serialKeyboard"].value = item["رقم التسلسل لوحة المفاتيح"] || "";
-    form.elements["receiveYear"].value = item["سنة الإستلام"] || "";
-    form.elements["notes"].value = item["ملاحظات"] || "";
-
-    originalKeys.jobNumber = item["الرقم الوظيفي"] || "";
-    originalKeys.serialDevice = item["رقم التسلسل للجهاز"] || "";
-    originalKeys.deviceName = item["اسم الجهاز"] || "";
-
-    isEditMode = true;
-    editIndex = index;
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-
-  function deleteRow(index) {
-    const item = dataList[index];
-    const jobNumber = item["الرقم الوظيفي"];
-    const serialDevice = item["رقم التسلسل للجهاز"];
-    const deviceName = item["اسم الجهاز"];
-
-    if (!jobNumber || !serialDevice || !deviceName) {
-      alert("❌ لا يمكن حذف هذا الصف لأن بعض الحقول الأساسية غير موجودة.");
-      return;
-    }
-
-    if (confirm("هل أنت متأكد أنك تريد حذف هذا الجهاز؟")) {
-      const formData = new FormData();
-      formData.append("action", "delete");
-      formData.append("الرقم الوظيفي", jobNumber);
-      formData.append("رقم التسلسل للجهاز", serialDevice);
-      formData.append("اسم الجهاز", deviceName);
-
-      fetch(scriptURL, { method: 'POST', body: formData })
-        .then(res => res.text())
-        .then(msg => {
-          alert(msg);
-          loadData();
-        })
-        .catch(err => {
-          console.error(err);
-          alert("❌ حدث خطأ أثناء الحذف");
-        });
-    }
-  }
-
+ 
   document.getElementById("searchInput").addEventListener("input", function () {
     const filter = this.value.toLowerCase();
     const rows = document.querySelectorAll("#new-deviceTable tbody tr");
