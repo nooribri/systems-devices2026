@@ -139,26 +139,28 @@
   </div>
 
  <script>
-  const scriptURL = "https://script.google.com/macros/s/AKfycbwnN0Wy5sb2bzNcdHzP7wVHOTKvYxyq_IpnzcgtmCAi5hshrSZQIwqL_7daZSL_Cgg/exec";
-
+  const scriptURL = "https://script.google.com/macros/s/AKfycbwYR4faKJ5h7-wmJ0H957OXfuNZpjboctSYbQWDA5kuMh5TIDm5-nzPBtXa855xXEyo/exec";
   const form = document.getElementById("networkserverForm");
+  const submitBtn = form.querySelector('button[type="submit"]');
 
   let isEditMode = false;
-  let editserialNumber = null;
+  let editRowNumber = null; // رقم الصف الحقيقي في Google Sheet
   window.networkserverData = [];
 
   form.addEventListener("submit", function (e) {
     e.preventDefault();
+    submitBtn.disabled = true;
 
     const formData = new FormData();
     formData.append("action", isEditMode ? "edit" : "add");
     formData.append("نوع الجهاز", document.getElementById("deviceType").value.trim());
     formData.append("الرقم التسلسل للجهاز", document.getElementById("serialNumber").value.trim());
     formData.append("رمز الجهاز", document.getElementById("deviceCode").value.trim());
-   formData.append("ملاحظات", document.getElementById("notes").value.trim());
+    formData.append("ملاحظات", document.getElementById("notes").value.trim());
 
-    if (isEditMode) {
-      formData.append("originalSerialNumber", editserialNumber);
+    // في التعديل نرسل رقم الصف بدلاً من الرقم التسلسلي
+    if (isEditMode && editRowNumber !== null) {
+      formData.append("rowNumber", editRowNumber);
     }
 
     fetch(scriptURL, {
@@ -170,35 +172,42 @@
         alert(msg);
         form.reset();
         isEditMode = false;
-        editserialNumber = null;
+        editRowNumber = null;
+        submitBtn.textContent = "إرسال";
         loadData();
       })
       .catch(error => {
         console.error("Error!", error);
         alert("❌ حدث خطأ في الاتصال");
+      })
+      .finally(() => {
+        submitBtn.disabled = false;
       });
   });
 
   function loadData() {
+    document.getElementById("loading").style.display = "block";
     fetch(scriptURL)
       .then(res => res.json())
       .then(data => {
         const tbody = document.getElementById("tableBody");
         tbody.innerHTML = "";
-
         window.networkserverData = data;
 
         data.forEach((item, index) => {
+          // إذا لم يرجع السكربت rowNumber، نفترض أن الصف الأول للبيانات هو 2
+          const sheetRow = item.rowNumber || (index + 2);
+
           const row = document.createElement("tr");
           row.innerHTML = `
             <td>${index + 1}</td>
             <td>${item["نوع الجهاز"] || ""}</td>
             <td>${item["الرقم التسلسل للجهاز"] || ""}</td>
             <td>${item["رمز الجهاز"] || ""}</td>
-           <td>${item["ملاحظات"] || ""}</td>
+            <td>${item["ملاحظات"] || ""}</td>
             <td class="actions">
               <button type="button" class="edit-btn" onclick="editRow(${index})">✏️ تعديل</button>
-              <button type="button" class="delete-btn" onclick='deleteRow(${JSON.stringify(item["الرقم التسلسل للجهاز"] || "")})'>🗑️ حذف</button>
+              <button type="button" class="delete-btn" onclick="deleteRow(${index})">🗑️ حذف</button>
             </td>
           `;
           tbody.appendChild(row);
@@ -215,7 +224,6 @@
 
   function editRow(index) {
     const item = window.networkserverData[index];
-
     if (!item) {
       alert("❌ لم يتم العثور على بيانات الصف");
       return;
@@ -224,18 +232,25 @@
     document.getElementById("deviceType").value = item["نوع الجهاز"] || "";
     document.getElementById("serialNumber").value = item["الرقم التسلسل للجهاز"] || "";
     document.getElementById("deviceCode").value = item["رمز الجهاز"] || "";
-   document.getElementById("notes").value = item["ملاحظات"] || "";
+    document.getElementById("notes").value = item["ملاحظات"] || "";
+
     isEditMode = true;
-    editserialNumber = item["الرقم التسلسل للجهاز"] || "";
+    editRowNumber = item.rowNumber || (index + 2);
+    submitBtn.textContent = "تحديث البيانات";
 
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function deleteRow(serialNumber) {
+  function deleteRow(index) {
+    const item = window.networkserverData[index];
+    if (!item) return;
+
+    const rowNumber = item.rowNumber || (index + 2);
+
     if (confirm("هل أنت متأكد أنك تريد حذف هذا الجهاز؟")) {
       const formData = new FormData();
       formData.append("action", "delete");
-      formData.append("الرقم التسلسل للجهاز", serialNumber);
+      formData.append("rowNumber", rowNumber);
 
       fetch(scriptURL, {
         method: "POST",
@@ -253,25 +268,69 @@
     }
   }
 
-  document.getElementById("searchInput").addEventListener("input", function () {
-    const filter = this.value.toLowerCase();
-    const rows = document.querySelectorAll("#networkserverTable tbody tr");
 
-    rows.forEach(row => {
-      const match = Array.from(row.children).some(cell =>
-        cell.textContent.toLowerCase().includes(filter)
-      );
-      row.style.display = match ? "" : "none";
-    });
+
+// ======================================
+// البحث في جميع الحقول
+// ======================================
+
+document.getElementById("searchInput")
+.addEventListener("input", function() {
+
+  const filter = this.value.toLowerCase().trim();
+
+  const rows = document.querySelectorAll(
+    "#networkserverTable tbody tr"
+  );
+
+  rows.forEach(row => {
+
+    const match = Array.from(row.children).some(cell =>
+
+      cell.textContent.toLowerCase().includes(filter)
+
+    );
+
+    row.style.display = match ? "" : "none";
+
   });
 
-  function exportToExcel() {
-    const table = document.getElementById("networkserverTable");
-    const workbook = XLSX.utils.table_to_book(table, { sheet: "الشبكة وأجهزة السيرفر" });
-    XLSX.writeFile(workbook, "الشبكة_وأجهزة_السيرفر.xlsx");
-  }
+});
 
-  window.onload = loadData;
+
+// ======================================
+// تصدير Excel
+// ======================================
+
+function exportToExcel() {
+
+  const table = document.getElementById("networkserverTable");
+
+  const workbook = XLSX.utils.table_to_book(
+    table,
+    {
+      sheet: "الشبكة وأجهزة السيرفر"
+    }
+  );
+
+  XLSX.writeFile(
+    workbook,
+    "الشبكة_وأجهزة_السيرفر.xlsx"
+  );
+
+}
+
+
+// ======================================
+// تشغيل الدوال
+// ======================================
+
+window.exportToExcel = exportToExcel;
+window.editRow = editRow;
+window.deleteRow = deleteRow;
+
+window.addEventListener("load", loadData);
+
   // (اختياري) منع كليك يمين + اختصارات
   document.addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('keydown', function (e) {
